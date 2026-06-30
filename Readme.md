@@ -41,15 +41,18 @@ Ensure your host project path matches the structural directory requirements mapp
 ├── loki_container/
 │   └── config.yaml
 ├── prometheus_container/
-│   ├── Dockerfile.container
+│   └── Dockerfile.container
+│   └── start-prometheus.sh
 │   └── prometheus_config/
 │       └── Dockerfile.config
+│       └── build-config.sh
+│       └── prometheus.yml.template
 ├── promtail-container/
 │   └── promtail-config.yaml
 ├── volumes/
-│   ├── grafana/
-│   │   ├── dashboards/
-│   │   └── provisioning/
+│   └── grafana/
+│       └── dashboards/
+│       └── provisioning/
 │   └── prometheus/
 │       └── rules/
 ├── .env
