@@ -1,0 +1,22 @@
+server:
+  http_listen_port: 9080 # Promtail runs its own tiny web server on port 9080
+  grpc_listen_port: 0 # Disables the gRPC server (by assigning a random free port) because Promtail doesn't need to receive gRPC data; it only sends data out.
+
+positions:
+  # the below file is a critical crash-protection feature of Promtail. Promtail writes to this file constantly, keeping
+  # track of the exact line number and byte position it last read in your log files. If your server reboots or crashes,
+  # Promtail reads this file on startup so it knows exactly where it left off. This prevents it from sending duplicate
+  # logs or missing logs.
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: ${LOKI_URL} # This tells Promtail where to send the logs.
+
+scrape_configs:
+  - job_name: api_gateway_logs # Just an internal name for Promtail to group this tracking task.
+    static_configs:
+      - targets: [localhost] # Required Promtail's syntax; it means it is looking at files local to its own container env.
+        labels: # metadata tags attached to every single log line sent from this job
+          job: api_gateway
+          env: ${APP_ENV}
+          __path__: /var/log/api_gateway/*.log* # Tells Promtail to watch all files ending in .log inside the /var/log/fastapi directory maps to our app log folder.

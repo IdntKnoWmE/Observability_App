@@ -1,0 +1,203 @@
+
+# OBSERVABILITY STACK
+# Services: Prometheus + Grafana + Elasticsearch
+
+# Here we have two cases:
+# 1. Talking to app stack on host machine
+#     Our OBSERVABILITY stack talks to host machine ports using host.docker.internal.
+#     Use this only when your main app is on host not on docker.
+#     Just set APP_*_TARGET to host.docker.internal:<port> in .env
+
+# 2. Talking to app stack on docker (app stack has its own docker-compose)
+#     Both stacks join the same external Docker network: "observability" or whatever you want
+#     The app stack creates the network; this stack just connects to it.
+#     Just set APP_*_TARGET to <container_name>:<port> in .env
+
+
+# Since we are going env file for this so, use "docker compose --env-file .env up -d" to up docker compose file.
+
+
+networks:
+  # Internal network — only observability services talk here
+  internal:
+    driver: bridge
+
+  # Here, we will add external: false which implied that this observability stack creates and owns the network.
+  # Now, if our separate application stack will declare this exact same network name but mark it as external: true.
+  # The, this will allow our separate application stack to securely connect to this network and let Prometheus scrape its metrics.
+  observability:
+    name: ${SHARED_NETWORK_NAME}
+    driver: bridge
+    external: false # This means this observability stack creates and owns the network.
+
+volumes:
+  prometheus_config: # Named volume to safely pass the generated yml to the official image
+  prometheus_data:
+  grafana_data:
+  loki_data:
+  promtail_data:
+#  elasticsearch_data:
+
+
+services:
+
+  # Since prometheus doesn't support env variable injection we will use the temp alpine container to install
+  # envsubst which will set the env values in our prometheus template to generate prometheus.yml file
+
+  prometheus-config: # init container for prometheus
+    build:
+      context: ./prometheus_container/prometheus_config
+      dockerfile: Dockerfile.config
+
+    container_name: prometheus-config
+
+    restart: "no"
+
+    env_file:
+      - .env
+
+    volumes:
+      # Write generated config into the shared named volume
+      - prometheus_config:/build
+
+
+  prometheus:
+    build:
+      context: ./prometheus_container
+      dockerfile: Dockerfile.container
+
+    container_name: prometheus
+    restart: unless-stopped
+
+    depends_on:
+      prometheus-config:
+        condition: service_completed_successfully
+
+    networks:
+      - internal # for talking to grafana
+      - observability # Now it can talk to observability app stack containers (when joined)
+
+    env_file:
+      - .env # loads all vars so envsubst can see them
+
+    volumes:
+      # Read the generated prometheus.yml file from the shared volume
+      - prometheus_config:/etc/prometheus/
+
+      # Alert rules
+      - ./volumes/prometheus/rules:/etc/prometheus/rules:ro
+
+      # TSDB
+      - prometheus_data:/prometheus
+
+    ports:
+      - "${PROMETHEUS_PORT}:9090"
+
+    extra_hosts:
+      # Lets Prometheus reach localhost apps on the host machine
+      - "host.docker.internal:host-gateway"
+
+    # This is for monitoring the health of a Prometheus container to ensure it is running properly and ready to handle
+    # traffic. This is self-healing in nature so, other services or orchestration tools can wait to start until this
+    # container status is healthy.
+    healthcheck:
+      test: [ "CMD", "wget", "-qO-", "http://localhost:9090/-/healthy" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    restart: unless-stopped
+    networks:
+      - internal # talks to prometheus
+
+    env_file: .env
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GF_ADMIN_USER}
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_ADMIN_PASSWORD}
+      GF_SECURITY_ADMIN_EMAIL: ${GF_ADMIN_EMAIL}
+      GF_SECURITY_SECRET_KEY: ${GF_SECURITY_SECRET_KEY}
+      GF_SERVER_DOMAIN: ${GF_SERVER_DOMAIN}
+      GF_SERVER_ROOT_URL: ${GF_SERVER_ROOT_URL}
+      GF_USERS_ALLOW_SIGN_UP: ${GF_USERS_ALLOW_SIGN_UP}
+      GF_SMTP_ENABLED: ${GF_SMTP_ENABLED}
+
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./volumes/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./volumes/grafana/dashboards:/var/lib/grafana/dashboards:ro
+
+    ports:
+      - "${GF_PORT}:3000"
+
+    depends_on:
+      prometheus:
+        condition: service_healthy
+
+    healthcheck:
+      test: [ "CMD", "wget", "-qO-", "http://localhost:3000/api/health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  loki:
+    image: grafana/loki
+    container_name: loki
+    user: "0"
+    restart: unless-stopped
+
+    networks:
+      - internal
+      - observability # Now it can talk to observability app stack containers (when joined)
+
+    command:
+      - "-config.file=/etc/loki/config.yaml"
+      - "-config.expand-env=true"
+
+    volumes:
+      - ./loki_container/config.yaml:/etc/loki/config.yaml:ro
+      - loki_data:/tmp/loki
+
+    ports:
+      - "${LOKI_PORT}:3100"
+
+    healthcheck:
+      test: wget --no-verbose --tries=1 --spider http://localhost:3100/ready || exit 1
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  promtail:
+    image: grafana/promtail
+    container_name: promtail_agent
+    user: "0" # Ensures Promtail has permissions to read your host files
+
+    # CRITICAL: This flag tells Promtail to read and replace env variables
+    command: [ "-config.file=/etc/promtail/config.yaml", "-config.expand-env=true" ]
+
+    # Mount the folder where Promtail stores its positions file (tracks what it has read)
+    volumes:
+      - promtail_data:/tmp
+
+      # CRITICAL: Mount your FastAPI application log directory from the host machine
+      - ${HOST_LOGS_DIR}:/var/log/api_gateway:ro
+
+      # Mount the configuration file
+      - ./promtail-container/promtail-config.yaml:/etc/promtail/config.yaml
+
+    environment:
+      - LOKI_URL=${LOKI_URL}
+      - APP_ENV=${APP_ENV}
+
+    networks:
+      - internal
+      - observability
+
+    depends_on:
+      loki:
+        condition: service_started
+
+    restart: unless-stopped
+

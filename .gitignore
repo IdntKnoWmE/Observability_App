@@ -1,0 +1,23 @@
+
+volumes
+
+# Environment variables (Contains sensitive API keys and secrets)
+.idea/
+.env
+*.env
+.env.*
+!.env.example
+
+# Docker and Compose internals
+.docker/
+.containers/
+
+# Shell script artifacts and temporary logs
+*.log
+*.out
+*.pid
+
+# OS generated files
+.DS_Store
+Thumbs.db
+/test_prometheus.txt

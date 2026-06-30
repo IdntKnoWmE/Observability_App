@@ -1,0 +1,93 @@
+#
+# ${VAR} placeholders are substituted at container startup via envsubst.
+# The actual values come from observability/.env
+# This means you can change scrape targets WITHOUT rebuilding the image —
+# just edit .env and restart: docker compose restart prometheus
+
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 10s
+  external_labels:
+    stack: "observability"
+    env: "production"
+
+scrape_configs:
+  # Prometheus self-monitoring
+  - job_name: "prometheus"
+    static_configs:
+      - targets: [ "localhost:9090" ]
+
+  # Monitor the Edge API Gateway
+  - job_name: "api-gateway"
+    scrape_interval: 10s
+    metrics_path: "/foogato/metrics"
+
+    # Injects the dynamic Authorization header into every scrape request
+    authorization:
+      type: "Bearer"
+      credentials: "${GLOBAL_AUTH_TOKEN}"
+
+    static_configs:
+      - targets: [ "${APP_GATEWAY_TARGET}" ]
+        labels:
+          service: "api-gateway"
+          environment: dev
+
+  # Auth service
+  - job_name: "auth_service"
+    metrics_path: /metrics
+    authorization:
+      type: "Bearer"
+      credentials: "${GLOBAL_AUTH_TOKEN}"
+    static_configs:
+      - targets: [ "${APP_AUTH_TARGET}" ]
+        labels:
+          service: "auth"
+          environment: dev
+#
+#  # Order Service
+#  - job_name: "order_service"
+#    metrics_path: /metrics
+#    authorization:
+#      type: "Bearer"
+#      credentials: "${GLOBAL_AUTH_TOKEN}"
+#    static_configs:
+#      - targets: [ "${APP_ORDER_TARGET}" ]
+#        labels:
+#          service: "order"
+#
+#  # Driver Service
+#  - job_name: "driver_service"
+#    metrics_path: /metrics
+#    authorization:
+#      type: "Bearer"
+#      credentials: "${GLOBAL_AUTH_TOKEN}"
+#    static_configs:
+#      - targets: [ "${APP_DRIVER_TARGET}" ]
+#        labels:
+#          service: "driver"
+#
+#  # Redis Exporter
+#  - job_name: "redis"
+#    authorization:
+#      type: "Bearer"
+#      credentials: "${GLOBAL_AUTH_TOKEN}"
+#    static_configs:
+#      - targets: [ "${APP_REDIS_EXPORTER_TARGET}" ]
+#        labels:
+#          service: "redis"
+#
+#  # Elasticsearch self-monitoring
+#  - job_name: "elasticsearch"
+#    metrics_path: /_prometheus/metrics
+#    scheme: http
+#    # Replaced basic_auth block with global standard authorization mapping
+#    authorization:
+#      type: "Bearer"
+#      credentials: "${GLOBAL_AUTH_TOKEN}"
+#    static_configs:
+#      - targets: [ "elasticsearch:9200" ]
+#        labels:
+#          service: "elasticsearch"

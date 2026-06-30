@@ -1,0 +1,5 @@
+FROM prom/prometheus:latest
+
+COPY --chmod=755 start-prometheus.sh /start-prometheus.sh
+
+ENTRYPOINT ["/start-prometheus.sh"]
